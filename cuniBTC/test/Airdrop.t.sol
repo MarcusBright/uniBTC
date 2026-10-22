@@ -9,6 +9,7 @@ import {
     ITransparentUpgradeableProxy
 } from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract AirdropTest is Test {
     Airdrop public airdrop;
@@ -149,5 +150,45 @@ contract AirdropTest is Test {
         airdrop.claim(1000, proof, 1);
 
         assertEq(unibtc.balanceOf(address(this)), _beforeBalance + 1000);
+    }
+}
+
+/*
+AIRDROP_ADDRESS=0x... USER_ADDRESS=0x... AMOUNT=1000 \
+PROOF='0x...,0x...' EPOCH=1 \
+forge test --match-contract AirdropForkTest --fork-url "$RPC_URL" -vv
+ */
+contract AirdropForkTest is Test {
+    // PROOF is a comma-separated list of bytes32 values; omit it for an empty proof.
+    // forge test --match-contract AirdropForkTest --fork-url "$RPC_URL" -vv
+    function testForkClaim() public {
+        if (!vm.envExists("AIRDROP_ADDRESS")) {
+            vm.skip(true, "Set AIRDROP_ADDRESS to run the fork claim test");
+        }
+
+        address airdropAddress = vm.envAddress("AIRDROP_ADDRESS");
+        address user = vm.envAddress("USER_ADDRESS");
+        uint256 amount = vm.envUint("AMOUNT");
+        uint256 epoch = vm.envUint("EPOCH");
+        bytes32[] memory proof = vm.envOr("PROOF", ",", new bytes32[](0));
+
+        assertGt(airdropAddress.code.length, 0, "Airdrop contract is missing from the fork");
+        Airdrop forkAirdrop = Airdrop(payable(airdropAddress));
+        Airdrop.Dist memory distribution = forkAirdrop.getRoot(epoch);
+
+        address[] memory users = new address[](1);
+        users[0] = user;
+        assertFalse(forkAirdrop.hasClaimed(epoch, users)[0], "User already claimed this epoch");
+
+        uint256 balanceBefore =
+            distribution.token == address(0) ? user.balance : IERC20(distribution.token).balanceOf(user);
+
+        vm.prank(user);
+        forkAirdrop.claim(amount, proof, epoch);
+
+        assertTrue(forkAirdrop.hasClaimed(epoch, users)[0], "Claim was not recorded");
+        uint256 balanceAfter =
+            distribution.token == address(0) ? user.balance : IERC20(distribution.token).balanceOf(user);
+        assertEq(balanceAfter, balanceBefore + amount, "Claimed balance mismatch");
     }
 }
